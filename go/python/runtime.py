@@ -86,9 +86,30 @@ def _render_error(exc):
     return short, smart, full
 
 
+# Stdin is the protocol channel: a user read (input(), a child inheriting fd 0)
+# would consume the queued sentinel statement and hang the eval. Give evals EOF,
+# as under `python -c CODE < /dev/null`.
+def _detach_stdin():
+    saved = (os.dup(0), sys.stdin)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    sys.stdin = open(os.devnull, encoding="utf-8")
+    return saved + (sys.stdin,)
+
+
+def _restore_stdin(saved):
+    fd, stdin, null_stdin = saved
+    null_stdin.close()
+    sys.stdin = stdin
+    os.dup2(fd, 0)
+    os.close(fd)
+
+
 def _repld_run(hexcode):
     global _BUSY
     code = bytes.fromhex(hexcode).decode("utf-8", "surrogatepass")
+    saved_stdin = _detach_stdin()
     _BUSY = True
     try:
         exec(compile(code, _USER_FILE, "exec"), _NS)
@@ -100,3 +121,4 @@ def _repld_run(hexcode):
         _write_control("ERR %s %s %s" % (_hex(short), _hex(smart), _hex(full)))
     finally:
         _BUSY = False
+        _restore_stdin(saved_stdin)

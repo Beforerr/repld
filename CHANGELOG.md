@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Python and Julia evals see EOF on stdin instead of hanging on a read.
 - Julia evals use REPL soft scope.
 - Julia evals apply `REPL.repl_ast_transforms`.
 - File runs restart a session that can't match a fresh interpreter (e.g. different startup flags, a failed Revise edit); evals warn instead.
