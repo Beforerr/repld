@@ -376,6 +376,11 @@ function run(hex_code, print_result)
         include_string(_repl_transforms, Main, code, "repld-eval")
     end
     _CURRENT[] = task
+    # Stdin is the protocol channel: a user read would consume the queued sentinel
+    # statement and hang the eval. Give evals EOF, as under `julia -e CODE < /dev/null`.
+    # Subprocesses inherit `stdin` too; fd 0 itself stays with the REPL's reader.
+    repl_stdin = stdin
+    setglobal!(Base, :stdin, devnull)
     schedule(task)
     local value
     err = bt = nothing
@@ -385,6 +390,7 @@ function run(hex_code, print_result)
         err, bt = task.result, task.backtrace
     finally
         _CURRENT[] = nothing
+        setglobal!(Base, :stdin, repl_stdin)
     end
     if isnothing(err)
         if print_result

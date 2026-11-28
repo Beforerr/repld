@@ -48,7 +48,11 @@ Python `exec(bytes.fromhex("..."))`, R `parse(text = ...)`, Wolfram `ToExpressio
 
 ## Eval wire protocol (session ↔ interpreter subprocess)
 
-Contract every runtime implements. Three channels:
+Contract every runtime implements. Four channels:
+
+- **stdin** — the code channel: wrapped eval + sentinel statement, one line each.
+  Runtimes give user code EOF stdin during an eval, otherwise a read (or a child
+  inheriting it) consumes the queued sentinel statement and the eval hangs.
 
 - **stdout / stderr** — separate OS pipes Go owns directly; user output only,
   streamed as NDJSON `chunk`/`stderr` frames. Captures C-level/subprocess writes

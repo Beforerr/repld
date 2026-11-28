@@ -102,6 +102,24 @@ marker = "v1"
 	require.NotContains(t, argvCheck.stdout, "script.py")
 }
 
+func TestPythonEvalStdinIsEOF(t *testing.T) {
+	socketPath, pythonExe := pythonTestDaemon(t)
+	cwd := sessionCwd(t)
+
+	// A read of stdin (own or a child's) must not consume the protocol stream.
+	res := repldOK(t, socketPath, cwd, pythonExe, "-c", `import subprocess, sys
+print(repr(sys.stdin.read()))
+child = subprocess.run([sys.executable, "-c", "import sys; print(repr(sys.stdin.read()))"], capture_output=True, text=True)
+print(child.stdout.strip())
+try:
+    input()
+except EOFError:
+    print("EOF")`)
+	require.Equal(t, "''\n''\nEOF\n", res.stdout)
+	res = repldOK(t, socketPath, cwd, pythonExe, "-c", "print(2)")
+	require.Equal(t, "2\n", res.stdout)
+}
+
 func TestCLIPythonEvalDoesNotLeakInteractivePrompts(t *testing.T) {
 	socketPath, _ := pythonTestDaemon(t)
 

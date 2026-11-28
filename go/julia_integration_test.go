@@ -592,3 +592,15 @@ func TestJuliaReplTransforms(t *testing.T) {
 		`import REPL; push!(REPL.repl_ast_transforms, ex -> ex == :magic ? 42 : ex)`)
 	require.Equal(t, "42\n", repldOK(t, socketPath, cwd, "julia", "-E", "magic").stdout)
 }
+
+func TestJuliaEvalStdinIsEOF(t *testing.T) {
+	t.Parallel()
+	socketPath := sharedDaemon(t)
+	cwd := sessionCwd(t)
+
+	// A read of stdin must not consume the protocol stream.
+	res := repldOK(t, socketPath, cwd, "julia", "-E", "(readline(), read(stdin, String))")
+	require.Equal(t, "(\"\", \"\")\n", res.stdout)
+	res = repldOK(t, socketPath, cwd, "julia", "-E", "1 + 1")
+	require.Equal(t, "2\n", res.stdout)
+}
