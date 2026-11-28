@@ -339,12 +339,39 @@ function stale_reasons()
     foreach(println, reasons)
 end
 
+const _REPL_ID = Base.PkgId(Base.UUID("3fa0cd96-eef1-5676-8a61-b3b8758bbffb"), "REPL")
+const _AUTOLOADS_ID = Base.PkgId(Base.UUID("62f4f456-9cf5-4553-a20f-e9d4789ac2f2"), "Autoloads")
+
+# Evals get the REPL's input transforms (e.g. Autoloads.jl's), as typed input would.
+# Revise's is skipped: `_revise` already runs before each eval, with its own retry policy.
+function _repl_transforms(ex)
+    R = get(Base.loaded_modules, _REPL_ID, nothing)
+    R === nothing && return ex
+    for f in R.repl_ast_transforms
+        nameof(parentmodule(typeof(f))) === :Revise && continue
+        ex = Base.invokelatest(f, ex)
+    end
+    return ex
+end
+
+# Autoloads.jl defers its REPL integration to the first REPL
+# prompt, which never comes here. `loadintegration` is internal as of Autoloads 1.0.
+function _start_autoloads()
+    mod = get(Base.loaded_modules, _AUTOLOADS_ID, nothing)
+    (mod === nothing || !isdefined(mod, :loadintegration)) && return
+    try
+        Base.invokelatest(mod.loadintegration)
+    catch err
+        @warn "repld: Autoloads integration failed" exception = err
+    end
+end
+
 function run(hex_code, print_result)
     code = String(hex2bytes(hex_code))
     # Eval on a worker task so the fd-4 listener can target it.
     task = Task() do
         _revise()
-        include_string(Main, code, "repld-eval")
+        include_string(_repl_transforms, Main, code, "repld-eval")
     end
     _CURRENT[] = task
     schedule(task)
@@ -376,6 +403,7 @@ function run(hex_code, print_result)
 end
 
 _start_interrupt_listener()
+_start_autoloads()
 _record_manifest()
 push!(Base.package_callbacks, _on_load)
 

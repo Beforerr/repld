@@ -573,3 +573,14 @@ func TestQueuedDisconnectDoesNotInterruptRunningEval(t *testing.T) {
 	}
 	require.Contains(t, out.String(), "4321")
 }
+
+// TestJuliaReplTransforms: evals pass through REPL.repl_ast_transforms
+func TestJuliaReplTransforms(t *testing.T) {
+	t.Parallel()
+	socketPath := sharedDaemon(t)
+	cwd := sessionCwd(t)
+
+	repldOK(t, socketPath, cwd, "julia", "-e",
+		`import REPL; push!(REPL.repl_ast_transforms, ex -> ex == :magic ? 42 : ex)`)
+	require.Equal(t, "42\n", repldOK(t, socketPath, cwd, "julia", "-E", "magic").stdout)
+}
