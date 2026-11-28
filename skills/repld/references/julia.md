@@ -16,6 +16,10 @@ When `Revise` is available, repld loads it and revises before each eval, so save
 
 Changes a live session can't apply (e.g. a failed Revise edit, changed `[extensions]`) make it stale: a file run restarts it, an eval warns on stderr. A failed edit is retried once its file is re-saved or the manifest changes (e.g. `Pkg.resolve()`), so fix the cause instead of restarting.
 
+## Evals vs file runs
+
+`-e`/`-E` evals run in `Main` like REPL input (soft scope, input transforms, `InteractiveUtils`); file runs `include` into a fresh module without them. In a file, assigning a global inside a top-level `for`/`while`/`try` needs `global x`.
+
 ## Traceback levels (`--trace`)
 
 - `short`: exception message only.
