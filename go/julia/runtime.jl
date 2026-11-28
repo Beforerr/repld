@@ -342,15 +342,17 @@ end
 const _REPL_ID = Base.PkgId(Base.UUID("3fa0cd96-eef1-5676-8a61-b3b8758bbffb"), "REPL")
 const _AUTOLOADS_ID = Base.PkgId(Base.UUID("62f4f456-9cf5-4553-a20f-e9d4789ac2f2"), "Autoloads")
 
-# Evals get the REPL's input transforms (e.g. Autoloads.jl's), as typed input would.
+# Evals get the REPL's soft scope and input transforms (e.g. Autoloads.jl's), as typed input would.
 # Revise's is skipped: `_revise` already runs before each eval, with its own retry policy.
 function _repl_transforms(ex)
-    R = get(Base.loaded_modules, _REPL_ID, nothing)
-    R === nothing && return ex
+    R = Base.require(_REPL_ID)
     for f in R.repl_ast_transforms
         nameof(parentmodule(typeof(f))) === :Revise && continue
         ex = Base.invokelatest(f, ex)
     end
+    # Julia ≥ 1.14 applies soft scope as a syntax transform, after the AST transforms;
+    # earlier versions list it first in `repl_ast_transforms`.
+    isdefined(R, :repl_syntax_transforms) && (ex = Base.invokelatest(R.softscope, ex))
     return ex
 end
 
