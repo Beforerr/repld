@@ -370,7 +370,7 @@ end
 
 function run(hex_code, print_result)
     code = String(hex2bytes(hex_code))
-    # Eval on a worker task so the fd-4 listener can target it.
+    # Eval on a worker task so the control-socket listener can target it.
     task = Task() do
         _revise()
         include_string(_repl_transforms, Main, code, "repld-eval")
