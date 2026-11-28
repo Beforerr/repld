@@ -580,6 +580,14 @@ func TestJuliaReplTransforms(t *testing.T) {
 	socketPath := sharedDaemon(t)
 	cwd := sessionCwd(t)
 
+	// Soft scope (a top-level loop assigns the existing global) in a session 
+	// where nothing else loads REPL
+	res := repldCLIEnv(t, socketPath, cwd, append(os.Environ(), "JULIA_LOAD_PATH=@stdlib"),
+		"julia", "--startup-file=no", "-E", "s = 0; for i in 1:3; s += i; end; s")
+	require.NoError(t, res.err, res.stderr)
+	require.Equal(t, "6\n", res.stdout)
+	require.Empty(t, res.stderr)
+
 	repldOK(t, socketPath, cwd, "julia", "-e",
 		`import REPL; push!(REPL.repl_ast_transforms, ex -> ex == :magic ? 42 : ex)`)
 	require.Equal(t, "42\n", repldOK(t, socketPath, cwd, "julia", "-E", "magic").stdout)
