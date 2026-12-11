@@ -9,128 +9,54 @@ module JuliaClientRuntime
 
 using Sockets
 
-function _file(frame)
-    return replace(String(frame.file), '\\' => '/')
-end
+const _CST_ID = Base.PkgId(Base.UUID("59403ea9-d1c1-4842-95d9-bec9882a0c41"), "CompactStackTraces")
 
-function _module_name(frame)
-    mod = parentmodule(frame)
-    return mod === nothing ? "Unknown" : string(mod)
-end
-
-function _roots()
-    roots = String[pwd()]
+function _compact_error(err, frames)
     try
-        active = Base.active_project()
-        active === nothing || push!(roots, dirname(active))
-    catch
-    end
-    try
-        push!(roots, joinpath(homedir(), ".julia", "dev"))
-    catch
-    end
-    return unique!(replace.(abspath.(roots), '\\' => '/'))
-end
-
-function _under(path, root)
-    root == "" && return false
-    return path == root || startswith(path, root * "/")
-end
-
-function _is_julia_internal(path)
-    startswith(path, "./") && return true
-    contains(path, "/base/") && return true
-    contains(path, "/julia/stdlib/") && return true
-    contains(path, "/share/julia/stdlib/") && return true
-    return false
-end
-
-function _is_pkg_cache(path)
-    return contains(path, "/.julia/packages/")
-end
-
-function _debug_entries()
-    entries = split(get(ENV, "JULIA_DEBUG", ""), ",")
-    return strip.(filter(x -> !isempty(x), entries))
-end
-
-function _user_frame(frame, roots, debug_entries)
-    path = _file(frame)
-    pseudo_path = startswith(path, "./") ? path[3:end] : path
-    pseudo_path == "repld-eval" && return true
-    startswith(path, "REPL") && return true
-
-    base = splitext(basename(path))[1]
-    mod = _module_name(frame)
-    for entry in debug_entries
-        startswith(entry, "!") && continue
-        if entry == base || entry == mod
-            return true
+        # A warm session can install packages or change projects between errors.
+        if !haskey(Base.loaded_modules, _CST_ID) && Base.locate_package(_CST_ID) === nothing
+            return nothing
         end
+        cst = Base.require(_CST_ID)
+        return "ERROR: " * Base.invokelatest(() -> cst.format_error(err, frames))
+    catch
+        return nothing
     end
-
-    if !(startswith(path, "/"))
-        return false
-    end
-    apath = replace(abspath(path), '\\' => '/')
-    any(root -> _under(apath, root), roots) && return true
-    contains(apath, "/.julia/dev/") && return true
-    _is_julia_internal(apath) && return false
-    _is_pkg_cache(apath) && return false
-    return false
 end
 
-function _visible_indices(frames)
-    roots = _roots()
-    debug_entries = _debug_entries()
-    user = findall(frame -> _user_frame(frame, roots, debug_entries), frames)
-    visible = Set{Int}()
-    for i in user
-        push!(visible, i)
-        i > 1 && push!(visible, i - 1)
+function _user_frames(bt, filename)
+    frames = stacktrace(bt)
+    # The outer input separates user includes/evals from Julia's version-specific runner.
+    input = Symbol(filename)
+    last = findlast(fr -> fr.file === input, frames)
+    if isnothing(last)
+        # Input transforms can fail before the top-level frame exists.
+        runner = findfirst(fr -> parentmodule(fr) === @__MODULE__, frames)
+        last = isnothing(runner) ? length(frames) : runner - 1
     end
-    isempty(visible) && !isempty(frames) && push!(visible, 1)
-    return sort!(collect(visible))
+    return frames[1:last]
 end
 
-function _omitted_modules(frames, first_i, last_i)
-    first_i > last_i && return ""
-    modules = String[]
-    for frame in @view frames[first_i:last_i]
-        name = _module_name(frame)
-        name in ("Core", "Main.Unknown") && continue
-        push!(modules, name)
-    end
-    unique!(modules)
-    length(modules) > 6 && (modules = vcat(modules[1:6], ["..."]))
-    isempty(modules) && push!(modules, "Unknown")
-    return "      ... internal @ " * join(modules, ", ")
-end
-
-function _frame_line(i, frame)
-    sig = split(sprint(show, frame), " at "; limit=2)[1]
-    file = String(frame.file)
-    line = frame.line == 0 ? "?" : string(frame.line)
-    return "  [" * string(i) * "] " * sig * " @ " * file * ":" * line
-end
-
-function _render_selected(frames; include_omitted)
-    io = IOBuffer()
-    visible = _visible_indices(frames)
+function _fallback_trace(frames)
     isempty(frames) && return ""
+    io = IOBuffer()
     println(io, "Stacktrace:")
-    last_i = 0
-    n = 0
-    for i in visible
-        if include_omitted && i > last_i + 1
-            println(io, _omitted_modules(frames, last_i + 1, i - 1))
-        end
-        n += 1
-        println(io, _frame_line(n, frames[i]))
-        last_i = i
+    # Keep the throw site even when a deep Base call separates it from the caller.
+    visible = findall(eachindex(frames)) do i
+        m = parentmodule(frames[i])
+        i == 1 || isnothing(m) || !(Base.moduleroot(m) in (Base, Core))
     end
-    if include_omitted && last_i < length(frames)
-        println(io, _omitted_modules(frames, last_i + 1, length(frames)))
+    if length(visible) > 8
+        visible = [visible[1:4]; visible[end-3:end]]
+    end
+    prev = 0
+    for i in visible
+        i > prev + 1 && println(io, "  …")
+        fr = frames[i]
+        print(io, "  [", i, "] ")
+        Base.StackTraces.show_spec_linfo(io, fr)
+        println(io, " @ ", fr.file, ":", fr.line)
+        prev = i
     end
     return String(take!(io))
 end
@@ -149,10 +75,7 @@ function _is_test_summary_exception(err)
     return string(nameof(mod)) == "Test" && string(name) in ("TestSetException", "FallbackTestSetException")
 end
 
-function _render_error(err, bt)
-    frames = stacktrace(bt)
-    cut = findfirst(frame -> frame.func === :include_string || String(frame.file) == "none", frames)
-    cut === nothing || (frames = frames[1:max(cut - 2, 1)])
+function _render_error(err, bt, filename)
     display_err = _display_error(err)
     test_exception = _is_test_summary_exception(display_err)
     short_body = if test_exception
@@ -160,13 +83,15 @@ function _render_error(err, bt)
             Base.invokelatest(showerror, io, display_err, bt)
         end
     else
-        sprint(io -> Base.invokelatest(showerror, io, display_err))
+        sprint(io -> Base.invokelatest(showerror, IOContext(io, :compact => true, :limit => true), display_err))
     end
     short = "ERROR: " * short_body
-    if test_exception
-        smart = short
+    smart = if test_exception
+        short
     else
-        smart =  short * "\n" * _render_selected(frames; include_omitted=true)
+        frames = _user_frames(bt, filename)
+        formatted = _compact_error(display_err, frames)
+        isnothing(formatted) ? short * "\n" * _fallback_trace(frames) : formatted
     end
     full = sprint(io -> Base.invokelatest(showerror, io, err, bt))
     return short, smart, full
@@ -368,12 +293,15 @@ function _start_autoloads()
     end
 end
 
+const _EVAL_N = Ref(0)
+
 function run(hex_code, print_result)
     code = String(hex2bytes(hex_code))
+    filename = string("REPL[", _EVAL_N[] += 1, "]")
     # Eval on a worker task so the control-socket listener can target it.
     task = Task() do
         _revise()
-        include_string(_repl_transforms, Main, code, "repld-eval")
+        include_string(_repl_transforms, Main, code, filename)
     end
     _CURRENT[] = task
     # Stdin is the protocol channel: a user read would consume the queued sentinel
@@ -403,7 +331,7 @@ function run(hex_code, print_result)
         flush(stdout)
         _write_control("OK")
     else
-        short, smart, full = Base.invokelatest(_render_error, err, bt)
+        short, smart, full = Base.invokelatest(_render_error, err, bt, filename)
         flush(stdout)
         _write_control(string("ERR ", _hex(short), " ", _hex(smart), " ", _hex(full)))
     end

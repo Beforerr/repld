@@ -38,7 +38,7 @@ jobs:
       - if: runner.os == 'Windows'
         shell: bash
         run: cygpath -w "$(ls -d /c/Program\ Files/R/R-*/bin | tail -1)" >> "$GITHUB_PATH"
-      - run: julia -e 'using Pkg; Pkg.add("Revise")'
+      - run: julia -e 'using Pkg; Pkg.add(["Revise", "CompactStackTraces"])'
       - shell: bash
         run: go test -C go -v -coverprofile=coverage.out -covermode=atomic
       - name: Coverage summary

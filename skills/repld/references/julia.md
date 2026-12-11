@@ -23,7 +23,7 @@ Changes a live session can't apply (e.g. a failed Revise edit, changed `[extensi
 ## Traceback levels (`--trace`)
 
 - `short`: exception message only.
-- `smart`: default; user/project frames plus nearby boundary frames, hiding Julia/client internals.
+- `smart`: default. Uses `CompactStackTraces.jl` when available on `LOAD_PATH`. The built-in fallback shows up to eight frames, keeping the throw site and skipping Base and Core calls.
 - `full`: Julia's full traceback.
 
 ```bash

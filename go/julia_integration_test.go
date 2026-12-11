@@ -118,7 +118,7 @@ func TestJuliaWarmSession(t *testing.T) {
 
 		res = repldOK(t, socketPath, cwd, "trace", "--trace", "smart", hint[1])
 		require.Contains(t, res.stdout, "Stacktrace:")
-		require.Contains(t, res.stdout, "repld-eval")
+		require.Regexp(t, `REPL\[\d+\]`, res.stdout)
 		require.NotContains(t, res.stdout, "eval_user_input")
 
 		res = repldOK(t, socketPath, cwd, "trace", "--trace", "full", hint[1])
@@ -126,6 +126,45 @@ func TestJuliaWarmSession(t *testing.T) {
 
 		res = repldErr(t, socketPath, cwd, "--trace", "full", "julia", "-e", `let f = () -> error("boom"); g = () -> f(); g(); end`)
 		require.Contains(t, res.stderr, "Stacktrace:")
+	})
+
+	// A deep Base call must leave both the script and its interactive caller visible.
+	scriptTrace := func(t *testing.T, dir string, env []string) string {
+		t.Helper()
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "src"), 0755))
+		script := filepath.Join(dir, "src", "bad.jl")
+		require.NoError(t, os.WriteFile(script, []byte("sum(log, [1., -2.])\n"), 0644))
+		res := repldCLIEnv(t, socketPath, dir, env, "julia", "--startup-file=no", "-e", `include("src/bad.jl")`)
+		require.Error(t, res.err)
+		require.Contains(t, res.stderr, "DomainError")
+		require.Contains(t, res.stderr, "[1] ")
+		require.Contains(t, filepath.ToSlash(res.stderr), "src/bad.jl:1")
+		require.Regexp(t, `REPL\[\d+\]`, res.stderr)
+		require.NotContains(t, res.stderr, "JuliaClientRuntime")
+		require.NotContains(t, res.stderr, "JuliaLowering")
+		require.NotContains(t, res.stderr, "repld runtime")
+
+		return filepath.ToSlash(res.stderr)
+	}
+
+	t.Run("smart trace with compact paths", func(t *testing.T) {
+		trace := scriptTrace(t, sessionCwd(t), os.Environ())
+		require.Regexp(t, `\s(?:\./)?src/bad\.jl:1\b`, trace)
+	})
+
+	t.Run("smart trace with fallback", func(t *testing.T) {
+		dir := sessionCwd(t)
+		scriptTrace(t, dir, append(os.Environ(), "JULIA_LOAD_PATH=@stdlib"))
+
+		res := repldErr(t, socketPath, dir, "julia", "-e", `
+			descend(n) = n == 0 ? error("bottom") : descend(n - 1)
+			start() = descend(20)
+			start()`)
+		require.Contains(t, res.stderr, "bottom")
+		require.Contains(t, res.stderr, "descend(")
+		require.Contains(t, res.stderr, "start(")
+		frames := regexp.MustCompile(`(?m)^\s*\[\d+\] `).FindAllString(res.stderr, -1)
+		require.LessOrEqual(t, len(frames), 8)
 	})
 
 	t.Run("test failure noise", func(t *testing.T) {
@@ -580,7 +619,7 @@ func TestJuliaReplTransforms(t *testing.T) {
 	socketPath := sharedDaemon(t)
 	cwd := sessionCwd(t)
 
-	// Soft scope (a top-level loop assigns the existing global) in a session 
+	// Soft scope (a top-level loop assigns the existing global) in a session
 	// where nothing else loads REPL
 	res := repldCLIEnv(t, socketPath, cwd, append(os.Environ(), "JULIA_LOAD_PATH=@stdlib"),
 		"julia", "--startup-file=no", "-E", "s = 0; for i in 1:3; s += i; end; s")
