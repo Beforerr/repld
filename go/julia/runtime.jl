@@ -93,6 +93,11 @@ function _render_error(err, bt, filename)
         formatted = _compact_error(display_err, frames)
         isnothing(formatted) ? short * "\n" * _fallback_trace(frames) : formatted
     end
+    if !test_exception && occursin("@world(", short_body)
+        hint = "hint: stale struct instance after Revise edit; try Revise.revise(Mod) or --fresh"
+        short *= "\n" * hint
+        smart = rstrip(smart, '\n') * "\n" * hint * "\n"
+    end
     full = sprint(io -> Base.invokelatest(showerror, io, err, bt))
     return short, smart, full
 end

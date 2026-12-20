@@ -187,6 +187,18 @@ func TestJuliaWarmSession(t *testing.T) {
 		require.NotContains(t, res.stderr, "FallbackTestSetException")
 	})
 
+	t.Run("stale struct @world hint", func(t *testing.T) {
+		res := repldErr(t, socketPath, cwd, "julia", "-e", `struct _Plain; a::Int; end; _Plain(1).missing_field`)
+		require.NotContains(t, res.stderr, "stale struct instance")
+
+		if repldOK(t, socketPath, cwd, "julia", "-e", `print(VERSION >= v"1.12")`).stdout == "true" {
+			repldOK(t, socketPath, cwd, "julia", "-e", `struct _Redef; a::Int; end; _old_redef = _Redef(1)`)
+			res = repldErr(t, socketPath, cwd, "julia", "-e", `struct _Redef; a::Int; b::Int; end; _old_redef.b`)
+			require.Contains(t, res.stderr, "@world(")
+			require.Contains(t, res.stderr, "\nhint: stale struct instance after Revise edit; try Revise.revise(Mod) or --fresh\n")
+		}
+	})
+
 	t.Run("streaming chunks", func(t *testing.T) {
 		code := `println("a"); flush(stdout); sleep(0.3); println("b"); flush(stdout); sleep(0.3); println("c"); flush(stdout)`
 		chunks, final := streamRequest(t, socketPath, protocolRequest{Action: "eval", Code: code, Cwd: cwd})
