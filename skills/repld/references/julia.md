@@ -3,6 +3,8 @@
 ## Examples
 
 ```bash
+# For a missing or stale manifest, resolve versions before Revise loads shared dependencies
+julia --startup-file=no -e 'using Pkg; Pkg.instantiate()'
 repld julia --project=test -e 'using ImportTestPackageOnce'
 repld julia -E 'x = ImportTestPackageOnce.result()'
 repld --fresh julia --project=@temp -e 'using Pkg; Pkg.add("Example")'

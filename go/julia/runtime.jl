@@ -206,7 +206,7 @@ end
 # removed ones never take effect. A manifest change can move a registered (non-dev'd)
 # package to another version. Both checks are mtime-gated: they parse or re-resolve.
 const _PROJECTS = Dict{String,Tuple{Float64,Any}}()  # dev'd Project.toml => (mtime, [extensions] at load)
-const _MANIFEST_MTIME = Ref{Pair{String,Float64}}("" => 0.0)
+const _MANIFEST_MTIME = Ref(_manifest_stamp())
 
 _is_mutable_pkg(path) = !startswith(path, Sys.STDLIB) &&
     !any(d -> startswith(path, joinpath(d, "packages")), DEPOT_PATH)
@@ -223,8 +223,6 @@ function _on_load(id::Base.PkgId)
     end
     return
 end
-
-_record_manifest() = (_MANIFEST_MTIME[] = _manifest_stamp())
 
 _only_added(old, new) = old === nothing || (new !== nothing && all(((k, v),) -> get(new, k, nothing) == v, old))
 
@@ -244,15 +242,19 @@ function _env_changes()
             push!(reasons, "[extensions] in " * proj * " changed after its package loaded")
         end
     end
-    manifest, t = _MANIFEST_MTIME[]
-    if !isempty(manifest) && mtime(manifest) != t
+    stamp = _manifest_stamp()
+    if stamp != _MANIFEST_MTIME[]
         moved = String[]
         for (id, mod) in Base.loaded_modules
             path, now = pathof(mod), Base.locate_package(id)
             (path === nothing || now === nothing || path == now || _is_mutable_pkg(path)) || push!(moved, id.name)
         end
-        isempty(moved) ? _record_manifest() :
+        if isempty(moved)
+            _MANIFEST_MTIME[] = stamp
+        else
+            manifest = isempty(first(stamp)) ? first(_MANIFEST_MTIME[]) : first(stamp)
             push!(reasons, manifest * " moved loaded packages: " * join(sort!(moved), ", "))
+        end
     end
     return reasons
 end
@@ -345,7 +347,6 @@ end
 
 _start_interrupt_listener()
 _start_autoloads()
-_record_manifest()
 push!(Base.package_callbacks, _on_load)
 
 end

@@ -416,6 +416,34 @@ func TestRevisePicksUpPackageChanges(t *testing.T) {
 
 // A dep added to a dev'd package loads only after `Pkg.resolve()`; the failed
 // revision must then apply without a re-save.
+func TestManifestCreatedAfterStartup(t *testing.T) {
+	t.Parallel()
+	socketPath := sharedDaemon(t)
+	dir := sessionCwd(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "Project.toml"), nil, 0644))
+	run := func(code string) cliResult {
+		t.Helper()
+		return repldOK(t, socketPath, dir, "julia", "--project=.", "-e", code)
+	}
+
+	// A package from a fallback environment is already loaded when the project resolves.
+	run(`push!(DEPOT_PATH, pwd())
+		push!(LOAD_PATH, abspath("packages"))
+		mkpath("packages/TestRevPkg/src")
+		write("packages/TestRevPkg/Project.toml", """name = "TestRevPkg"
+uuid = "12345678-1234-1234-1234-123456789abc"
+""")
+		write("packages/TestRevPkg/src/TestRevPkg.jl", "module TestRevPkg end")
+		using TestRevPkg
+		cp("packages/TestRevPkg", "other")
+		write("Manifest.toml", """manifest_format = "2.0"
+[[deps.TestRevPkg]]
+path = "other"
+uuid = "$(Base.PkgId(TestRevPkg).uuid)"
+""")`)
+	require.Contains(t, run("nothing").stderr, "Manifest.toml moved loaded packages: TestRevPkg")
+}
+
 func TestReviseRetriesAfterManifestChange(t *testing.T) {
 	t.Parallel()
 	socketPath := sharedDaemon(t)
